@@ -1,76 +1,138 @@
+const crypto = require('crypto');
+const fs = require('fs');
 const router = require('express').Router();
 const Customer = require('../models/Customer');
 const parseForm = require('../utils/parseForm');
-const { uploadToCloudinary, authJwt, exportCustomers } = require('../middleware');
 const asString = require('../utils/asString');
+const { detectImageExtension } = require('../utils/validateImage');
+const { uploadToCloudinary, authJwt, exportCustomers, rateLimit } = require('../middleware');
 
-// exports all
-router.get('/export', [authJwt.verifyToken], async (req, res) => {
-  const customers = await Customer.find().lean();
-  exportCustomers.exportCustomersExcel(req, res, customers);
+const adminOnly = [authJwt.verifyToken, authJwt.requireAdmin];
+const createLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 10 });
+const exportLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 20 });
+
+function parsePagination(req) {
+  const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 50, 1), 100);
+  return { page, limit, skip: (page - 1) * limit };
+}
+
+function isValidDate(value) {
+  return !value || !Number.isNaN(Date.parse(value));
+}
+
+function validateCustomerFields(fields) {
+  const fullName = asString(fields.fullName)?.trim();
+  const birthDate = asString(fields.birthDate);
+  const phoneCustomer = asString(fields.phoneCustomer)?.trim();
+  const baptismDate = asString(fields.baptismDate);
+  const selectedMemberDate = asString(fields.selectedMemberDate);
+  const selectedVolunteerArea = asString(fields.selectedVolunteerArea);
+
+  if (!fullName || fullName.length > 150) return null;
+  if (!birthDate || !isValidDate(birthDate)) return null;
+  if (!phoneCustomer || phoneCustomer.length > 30) return null;
+  if (!isValidDate(baptismDate)) return null;
+  if (selectedMemberDate && selectedMemberDate.length > 50) return null;
+  if (selectedVolunteerArea && selectedVolunteerArea.length > 1000) return null;
+
+  return {
+    fullName,
+    birthDate,
+    phoneCustomer,
+    selectedVolunteerArea,
+    baptismDate: baptismDate || undefined,
+    selectedMemberDate,
+  };
+}
+
+router.get('/export', [exportLimiter, ...adminOnly], async (req, res) => {
+  try {
+    const customers = await Customer.find().limit(10000).lean();
+    return exportCustomers.exportCustomersExcel(req, res, customers);
+  } catch (err) {
+    console.error('Erro ao exportar clientes:', err);
+    return res.status(500).json({ message: 'Não foi possível exportar os cadastros' });
+  }
 });
 
-// get all
-router.get('/', [authJwt.verifyToken], async (req, res) => {
-  const customers = await Customer.find();
-  res.json(customers);
+router.get('/', adminOnly, async (req, res) => {
+  try {
+    const { page, limit, skip } = parsePagination(req);
+    const [customers, total] = await Promise.all([
+      Customer.find().select('-cloudinaryId -__v').sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      Customer.countDocuments(),
+    ]);
+
+    return res.json({ data: customers, page, limit, total });
+  } catch (err) {
+    console.error('Erro ao listar clientes:', err);
+    return res.status(500).json({ message: 'Não foi possível listar os cadastros' });
+  }
 });
 
-// get by id
-router.get('/:id', [authJwt.verifyToken], async (req, res) => {
-  const customer = await Customer.findOne({ id: req.params.id });
-  if (!customer) return res.status(404).json({ error: 'Não encontrado' });
-  res.json(customer);
+router.get('/:id', adminOnly, async (req, res) => {
+  try {
+    const customer = await Customer.findOne({ id: req.params.id }).select('-cloudinaryId -__v').lean();
+    if (!customer) return res.status(404).json({ error: 'Não encontrado' });
+    return res.json(customer);
+  } catch (err) {
+    console.error('Erro ao consultar cliente:', err);
+    return res.status(500).json({ message: 'Não foi possível consultar o cadastro' });
+  }
 });
 
-// create customer
-router.post('/', async (req, res) => {
+// O cadastro de voluntários continua público, mas com limite de requisições,
+// validação dos campos e verificação do conteúdo real da imagem.
+router.post('/', createLimiter, async (req, res) => {
+  let imageFile;
+
   try {
     const { fields, files } = await parseForm(req);
+    imageFile = Array.isArray(files.image) ? files.image[0] : files.image;
 
-    const imageFile = Array.isArray(files.image) ? files.image[0] : files.image;
-    if (!imageFile || !imageFile.filepath)
+    if (!imageFile?.filepath) {
       return res.status(400).json({ success: false, message: 'Arquivo de imagem não enviado' });
+    }
 
-    const fileExtension = imageFile.originalFilename.split('.').pop();
-    const uniqueFilename = `user_${crypto.randomUUID()}_${fields.fullName}.${fileExtension}`;
+    const customerFields = validateCustomerFields(fields);
+    if (!customerFields) {
+      return res.status(400).json({ success: false, message: 'Dados do cadastro inválidos' });
+    }
+
+    const extension = await detectImageExtension(imageFile.filepath);
+    if (!extension) {
+      return res.status(400).json({ success: false, message: 'Formato de imagem não permitido' });
+    }
+
+    // Não incluir nome nem outros dados pessoais no identificador público.
+    const uniqueFilename = `user_${crypto.randomUUID()}.${extension}`;
     const cloudinaryResult = await uploadToCloudinary(imageFile.filepath, uniqueFilename);
+    imageFile = null;
 
-    const newCustomer = new Customer({ 
-      fullName: asString(fields.fullName),
-      birthDate: asString(fields.birthDate),
-      phoneCustomer: asString(fields.phoneCustomer),
-      selectedVolunteerArea: asString(fields.selectedVolunteerArea),
-      baptismDate: asString(fields.baptismDate),
-      selectedMemberDate: asString(fields.selectedMemberDate),
+    const newCustomer = await Customer.create({
+      ...customerFields,
       fileNameUrl: cloudinaryResult.secure_url,
-      cloudinaryId: cloudinaryResult.public_id
+      cloudinaryId: cloudinaryResult.public_id,
     });
 
-    await newCustomer.save();
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
       message: 'Cliente registrado com sucesso',
       data: {
         id: newCustomer.id,
-        fullName: newCustomer.fullName, 
-        fileNameUrl: newCustomer.fileNameUrl
-      }
+        fullName: newCustomer.fullName,
+        fileNameUrl: newCustomer.fileNameUrl,
+      },
     });
   } catch (err) {
     console.error('Erro ao criar cliente:', err);
-    return res.status(500).json({ success: false, error: err.message });
+    return res.status(500).json({ success: false, message: 'Não foi possível concluir o cadastro' });
+  } finally {
+    if (imageFile?.filepath) {
+      await fs.promises.unlink(imageFile.filepath).catch(() => {});
+    }
   }
 });
-/*
-router.put('/:id', async (req, res) => {
-  const updated = await User.findByIdAndUpdate(req.params.id, req.body, { new: true });
-  res.json(updated);
-});
 
-router.delete('/:id', async (req, res) => {
-  await User.findByIdAndDelete(req.params.id);
-  res.json({ message: 'Cliente removido com sucesso' });
-});
-*/
 module.exports = router;

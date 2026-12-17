@@ -1,20 +1,16 @@
-const User = require("../models/User");
+const User = require('../models/User');
 
-checkDuplicateUsernameOrEmail = (req, res, next) => {
-    User.findOne({ username: req.body.username })
-    .then(user => {
-        if (user) {
-            res.status(400).send({
-                message: "Username is already in use"
-            });
-            return;
-        }
-        next();
-    });
-};
+async function checkDuplicateUsernameOrEmail(req, res, next) {
+  try {
+    const user = await User.exists({ username: req.body.username });
+    if (user) {
+      return res.status(409).json({ message: 'Não foi possível registrar o usuário' });
+    }
+    return next();
+  } catch (err) {
+    console.error('Erro ao verificar usuário:', err);
+    return res.status(500).json({ message: 'Não foi possível registrar o usuário' });
+  }
+}
 
-const verifySignUp = {
-    checkDuplicateUsernameOrEmail: checkDuplicateUsernameOrEmail
-};
-
-module.exports = verifySignUp;
+module.exports = { checkDuplicateUsernameOrEmail };

@@ -17,7 +17,6 @@ O código deste respositório é uma web api desenvolvida para o registro de vol
 * Express
 * Formidable
 * Mongoose
-* Uuid V4
 
 ### Banco de dados e migrations
 
@@ -51,6 +50,18 @@ logo após, execute o projeto:
 ```bash
     node server.js
 ```
+
+## Configuração e segurança
+
+Copie `.env.example` para `.env` e defina, no mínimo, `MONGODB_URI`, um `JWT_SECRET_KEY` aleatório com 32 ou mais caracteres, as credenciais do Cloudinary e `CORS_ORIGINS` com a origem exata do frontend. Sem `CORS_ORIGINS`, navegadores de outras origens não conseguem chamar a API.
+
+A listagem, a consulta e a exportação de voluntários exigem um usuário com função `ADMIN`. A criação de contas também é administrativa e sempre cria usuários comuns; o primeiro administrador deve ser criado pelo terminal:
+
+```bash
+ADMIN_USERNAME=admin ADMIN_PASSWORD='uma-senha-forte-com-12-ou-mais-caracteres' npm run create-admin
+```
+
+Não coloque a senha real no histórico do terminal em ambientes compartilhados; prefira injetá-la pelo gerenciador de segredos da hospedagem. Se a aplicação estiver atrás de um proxy reverso confiável, defina `TRUST_PROXY=true` para que os limites de requisições usem o IP real do cliente.
 
 ## Atualizações
 

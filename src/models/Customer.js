@@ -1,11 +1,11 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
-const uuidv4 = require('uuid').v4;
 
 const CustomerSchema = new mongoose.Schema(
   {
     id: {
       type: String,
-      default: uuidv4,
+      default: () => crypto.randomUUID(),
       unique: true
     },
 

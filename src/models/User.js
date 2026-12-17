@@ -1,23 +1,27 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
-const uuidv4 = require('uuid').v4;
 
 const UserSchema = new mongoose.Schema(
   {
     id: {
       type: String,
-      default: uuidv4,
+      default: () => crypto.randomUUID(),
       unique: true
     },
 
     username: {
       type: String,
       required: true,
-      trim: true
+      trim: true,
+      unique: true,
+      minlength: 3,
+      maxlength: 64
     },
     
     password: {
       type: String,
-      required: true
+      required: true,
+      select: false
     },
 
     role: {
