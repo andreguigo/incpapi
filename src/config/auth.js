@@ -1,8 +1,14 @@
 require('dotenv').config();
 
+const secret = process.env.JWT_SECRET_KEY;
+
+if (!secret || secret.length < 32) {
+  throw new Error('JWT_SECRET_KEY deve ser definida com pelo menos 32 caracteres');
+}
+
 module.exports = {
-    secret: process.env.JWT_SECRET_KEY,
-    header: process.env.JWT_HEADER_KEY || 'Authorization',
-    jwtExpiration: 3600,           // 1 hour
-    jwtRefreshExpiration: 86400,   // 24 hours
+  secret,
+  header: process.env.JWT_HEADER_KEY || 'Authorization',
+  jwtExpiration: 3600,
+  jwtRefreshExpiration: 86400,
 };

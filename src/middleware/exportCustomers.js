@@ -1,5 +1,9 @@
 const ExcelJS = require('exceljs');
-const Customer = require('../models/Customer');
+
+function sanitizeCell(value) {
+    if (typeof value !== 'string') return value;
+    return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+}
 
 async function exportCustomersExcel (req, res, customers) {
     try {
@@ -19,14 +23,14 @@ async function exportCustomersExcel (req, res, customers) {
 
         customers.forEach(customer => {
             worksheet.addRow({
-                id: customer.id,
-                fullName: customer.fullName,
-                birthDate: customer.birthDate,
-                phoneCustomer: customer.phoneCustomer,
-                selectedVolunteerArea: customer.selectedVolunteerArea,
-                baptismDate: customer.baptismDate,
-                selectedMemberDate: customer.selectedMemberDate,
-                fileNameUrl: customer.fileNameUrl
+                id: sanitizeCell(customer.id),
+                fullName: sanitizeCell(customer.fullName),
+                birthDate: sanitizeCell(customer.birthDate),
+                phoneCustomer: sanitizeCell(customer.phoneCustomer),
+                selectedVolunteerArea: sanitizeCell(customer.selectedVolunteerArea),
+                baptismDate: sanitizeCell(customer.baptismDate),
+                selectedMemberDate: sanitizeCell(customer.selectedMemberDate),
+                fileNameUrl: sanitizeCell(customer.fileNameUrl)
             })
         });
 
